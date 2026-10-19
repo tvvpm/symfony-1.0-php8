@@ -174,6 +174,10 @@ function object_admin_double_list($object, $method, $options = array(), $callbac
 {
   $options = _parse_attributes($options);
 
+  // extra CSS class for the wrapper (generator.yml: params: through_class=... class=...),
+  // read before the select class overrides it
+  $class = trim('sf_admin_double_list '._get_option($options, 'class', ''));
+
   $options['multiple'] = true;
   $options['class'] = 'sf_admin_multiple';
   if (isset($options['callback'])) $callback = $options['callback'];
@@ -226,7 +230,7 @@ function object_admin_double_list($object, $method, $options = array(), $callbac
   $select2 = select_tag($name2, options_for_select(_get_options_from_objects($objects_associated), '', $options), $options);
 
   $html =
-'<div>
+'<div class="'.$class.'">
   <div style="float: left">
     <div style="font-weight: bold; padding-bottom: 0.5em">%s</div>
     %s
@@ -300,6 +304,9 @@ function object_admin_check_list($object, $method, $options = array(), $callback
   $name = 'associated_'._convert_method_to_name($method, $options).'[]';
   $html = '';
 
+  // extra CSS class for the list (generator.yml: params: through_class=... class=...)
+  $class = trim('sf_admin_checklist '._get_option($options, 'class', ''));
+
   if (!empty($objects))
   {
     // which method to call?
@@ -313,7 +320,7 @@ function object_admin_check_list($object, $method, $options = array(), $callback
       }
     }
 
-    $html .= "<ul class=\"sf_admin_checklist\">\n";
+    $html .= '<ul class="'.$class.'">'."\n";
     foreach ($objects as $related_object)
     {
       $relatedPrimaryKey = $related_object->getPrimaryKey();
