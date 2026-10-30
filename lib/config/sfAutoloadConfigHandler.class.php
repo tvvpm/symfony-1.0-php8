@@ -96,12 +96,35 @@ class sfAutoloadConfigHandler extends sfYamlConfigHandler
           $files = array();
         }
 
-        $regex = '~^\s*(?:abstract\s+|final\s+)?(?:class|interface)\s+(\w+)~mi';
+        // Las clases con namespace no se registran: las carga el autoload de composer, que sabe
+        // qué copia es la buena (en lib/vendor puede haber varias: apps/api/lib/vendor, tests,
+        // protos...). Con el nombre corto nunca se cargaban (PHP pide Foo\Bar\Clase) y pisaban
+        // clases globales del mismo nombre (Anthropic\...\Attachment contra Attachment).
+        $regex   = '~^\s*(?:(?:abstract|final|readonly)\s+)*(?:class|interface|trait|enum)\s+(\w+)~mi';
+        $regexNs = '~^\s*namespace(?:\s+([\w\\\\]+))?\s*[;{]~mi';
         foreach ($files as $file)
         {
-          preg_match_all($regex, file_get_contents($file), $classes);
-          foreach ($classes[1] as $class)
+          $content = file_get_contents($file);
+          preg_match_all($regexNs, $content, $namespaces, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+          preg_match_all($regex, $content, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+          foreach ($matches as $m)
           {
+            // namespace vigente: el último declarado antes de la clase ('' = global)
+            $namespace = '';
+            foreach ($namespaces as $ns)
+            {
+              if ($ns[0][1] > $m[0][1])
+              {
+                break;
+              }
+              $namespace = isset($ns[1]) && $ns[1][1] >= 0 ? $ns[1][0] : '';
+            }
+            if ($namespace !== '')
+            {
+              continue;
+            }
+            $class = $m[1][0];
+
             $prefix = '';
             if (isset($entry['prefix']))
             {
