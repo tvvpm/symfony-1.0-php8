@@ -289,6 +289,19 @@ function _get_cache($cacheManager, $moduleName, $actionName = null, $vars = arra
   $uri = _get_cache_uri($moduleName, $actionName, $vars);
   $retval = $cacheManager->get($uri);
 
+  // Grup Serra: lo que el parcial añadió a la respuesta al pintarse (use_javascript,
+  // use_stylesheet, metas...: parámetros helper/asset/auto/*) va guardado con su HTML
+  // (_set_cache) y se repone aquí. Sin esto, un parcial servido desde la caché perdía
+  // sus <script> (el cake map de elecciones dentro de una subportada cacheada).
+  if ($retval)
+  {
+    $retval = _cache_assets_restore($retval);
+  }
+  else
+  {
+    _cache_assets_snapshot($uri);
+  }
+
   if (sfConfig::get('sf_web_debug'))
   {
     $retval = sfWebDebug::getInstance()->decorateContentWithDebug($uri, $retval, false);
@@ -297,9 +310,105 @@ function _get_cache($cacheManager, $moduleName, $actionName = null, $vars = arra
   return $retval;
 }
 
+/**
+ * Marca de las entradas de caché que llevan, además del HTML, lo que el parcial añadió
+ * a la respuesta. Las que no la llevan son HTML tal cual (como antes).
+ */
+defined('SF_PARTIAL_CACHE_ASSETS') or define('SF_PARTIAL_CACHE_ASSETS', "\0sfpa1\0");
+
+/**
+ * Parámetros de la respuesta que un parcial puede añadir al pintarse y que se guardan
+ * con su caché: los namespaces helper/asset/auto* (javascript, stylesheet, con sus
+ * posiciones, preload, meta, httpmeta, og, tagmanager...).
+ */
+function _cache_assets_params()
+{
+  $holder = sfContext::getInstance()->getResponse()->getParameterHolder();
+  $params = array();
+  foreach ($holder->getNamespaces() as $ns)
+  {
+    if (strpos($ns, 'helper/asset/auto') === 0)
+    {
+      $params[$ns] = $holder->getAll($ns);
+    }
+  }
+
+  return $params;
+}
+
+/**
+ * Estado de la respuesta antes de pintar un parcial cacheable que no estaba en caché
+ * (por uri: _set_cache lo recoge al guardarlo). Con $uri y $pop, lo saca.
+ */
+function _cache_assets_snapshot($uri, $pop = false)
+{
+  static $snapshots = array();
+
+  if ($pop)
+  {
+    $snapshot = isset($snapshots[$uri]) ? $snapshots[$uri] : null;
+    unset($snapshots[$uri]);
+
+    return $snapshot;
+  }
+
+  $snapshots[$uri] = _cache_assets_params();
+}
+
+/**
+ * Lo que se ha añadido (o cambiado) a la respuesta desde $before.
+ */
+function _cache_assets_added($before)
+{
+  $added = array();
+  foreach (_cache_assets_params() as $ns => $params)
+  {
+    foreach ($params as $name => $value)
+    {
+      if (!isset($before[$ns]) || !array_key_exists($name, $before[$ns]) || $before[$ns][$name] !== $value)
+      {
+        $added[$ns][$name] = $value;
+      }
+    }
+  }
+
+  return $added;
+}
+
+/**
+ * Entrada de caché leída: si lleva parámetros de la respuesta, los añade y devuelve el
+ * HTML; si no, la devuelve tal cual.
+ */
+function _cache_assets_restore($retval)
+{
+  if (!is_string($retval) || strncmp($retval, SF_PARTIAL_CACHE_ASSETS, strlen(SF_PARTIAL_CACHE_ASSETS)) !== 0)
+  {
+    return $retval;
+  }
+
+  $cache = @unserialize(substr($retval, strlen(SF_PARTIAL_CACHE_ASSETS)));
+  if (!is_array($cache) || !isset($cache['content']))
+  {
+    return null;
+  }
+
+  $holder = sfContext::getInstance()->getResponse()->getParameterHolder();
+  foreach ($cache['params'] as $ns => $params)
+  {
+    foreach ($params as $name => $value)
+    {
+      $holder->set($name, $value, $ns);
+    }
+  }
+
+  return $cache['content'];
+}
+
 function _get_cache_uri($moduleName, $actionName, & $vars = array())
 {
-  return '@sf_cache_partial?module='.$moduleName.'&action='.$actionName.'&sf_cache_key='._get_cache_key($vars);
+  // Grup Serra: prefijo a_ en la clave desde que la entrada puede llevar los parámetros de
+  // la respuesta (_cache_assets_*): un core anterior no se encuentra ese formato
+  return '@sf_cache_partial?module='.$moduleName.'&action='.$actionName.'&sf_cache_key=a_'._get_cache_key($vars);
 }
 
 function _get_cache_key(& $vars = array())
@@ -319,7 +428,15 @@ function _get_cache_key(& $vars = array())
 
 function _set_cache($cacheManager, $uri, $retval)
 {
-  $saved = $cacheManager->set($retval, $uri);
+  // Con lo que el parcial ha añadido a la respuesta (ver _get_cache)
+  $data = $retval;
+  $before = _cache_assets_snapshot($uri, true);
+  if ($before !== null && ($added = _cache_assets_added($before)))
+  {
+    $data = SF_PARTIAL_CACHE_ASSETS.serialize(array('content' => $retval, 'params' => $added));
+  }
+
+  $saved = $cacheManager->set($data, $uri);
 
   if ($saved && sfConfig::get('sf_web_debug'))
   {
