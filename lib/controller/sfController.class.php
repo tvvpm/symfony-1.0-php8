@@ -76,6 +76,14 @@ abstract class sfController
       // plugin module enabled?
       if ($checkEnabled && !in_array($moduleName, sfConfig::get('sf_enabled_modules')) && is_readable($dir))
       {
+        // Al preguntar si existe (actionExists/componentExists) un módulo de plugin no activo cuenta
+        // como inexistente: forward() lleva la petición al 404 en vez de dar 500 (p. ej. una ruta de un
+        // plugin que la app no tiene activo). Si se exige que exista, la excepción de siempre.
+        if (!$throwExceptions)
+        {
+          continue;
+        }
+
         $error = 'The module "%s" is not enabled.';
         $error = sprintf($error, $moduleName);
 
